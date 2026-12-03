@@ -1,17 +1,17 @@
 /**
  * AutoJs6 脚本模板（手机端执行）
  *
- * 适用: 纯逻辑、文件操作、Toast、设备信息、需要 AutoJs6 API 的场景。
+ * 适用: 纯逻辑、文件操作、Toast、设备信息、剪贴板/文本输入、需要 AutoJs6 API 的场景。
  * 不适用: 微信/支付宝小程序里的点按 —— 合成手势会被过滤，见 docs/pitfalls.md #1。
  *         那种场景请用 scripts/adb-ui.ps1 在 PC 端驱动。
  *
  * 部署: adb push 到 AutoJs6 工作目录（默认 /sdcard/Scripts），
- *       或用 MCP: scripts/mcp-client.ps1 -Tool script_run_file -Args '{"path":"xxx.js"}'
+ *       或用 MCP: pwsh -File .\scripts\mcp-client.ps1 -Tool script_run_file -ToolArgs '{"path":"xxx.js"}'
  */
 
 var CFG = {
     DETECT_TIMEOUT_MS: 10 * 60 * 1000,   // 等入口出现的最长时间
-    TAP_DELAY: 900
+    POLL_INTERVAL_MS: 700
 };
 
 function log(m) { console.log("[APP] " + m); }
@@ -28,11 +28,29 @@ function txt(n) {
     return "";
 }
 
-// 注意: textMatches 是整串匹配，正则两端记得补 .*
+function nodeKey(n) {
+    try {
+        var b = n.bounds();
+        return b.left + "," + b.top + "," + b.right + "," + b.bottom + "|" + txt(n);
+    } catch (e) {
+        return "";
+    }
+}
+
+// 注意: textMatches / descMatches 是整串匹配，正则两端记得补 .*
 function findNodes(re) {
     var out = [];
-    try { var a = textMatches(re).find(); for (var i = 0; a && i < a.length; i++) out.push(a[i]); } catch (e) {}
-    try { var b = descMatches(re).find(); for (var i = 0; b && i < b.length; i++) out.push(b[i]); } catch (e) {}
+    var seen = {};
+    function pushList(list) {
+        for (var i = 0; list && i < list.length; i++) {
+            var k = nodeKey(list[i]);
+            if (k && seen[k]) continue;
+            if (k) seen[k] = true;
+            out.push(list[i]);
+        }
+    }
+    try { pushList(textMatches(re).find()); } catch (e) {}
+    try { pushList(descMatches(re).find()); } catch (e) {}
     return out;
 }
 
@@ -62,7 +80,7 @@ function waitForEntry() {
         if (p !== last) { log("前台: " + p); last = p; }
         // TODO: 换成该界面独有的锚点文案
         if (exists(/^你的锚点文案$/)) { say("★ 已就绪"); return true; }
-        sleep(700);
+        sleep(CFG.POLL_INTERVAL_MS);
     }
     return false;
 }
@@ -70,15 +88,25 @@ function waitForEntry() {
 /* ---------- 主流程 ---------- */
 
 function main() {
-    try { device.keepScreenOn(30 * 60 * 1000); } catch (e) {}
+    log("等待无障碍服务就绪…");
+    auto.waitFor();
 
-    if (!waitForEntry()) return;
+    try {
+        try { device.keepScreenOn(30 * 60 * 1000); } catch (e) {}
 
-    // TODO: 你的业务步骤。每一步都要校验下一步特征，失败就 dump 现场。
-    dump("当前界面");
+        if (!waitForEntry()) {
+            log("等待入口超时，退出");
+            return;
+        }
 
-    // 示例: 取一个数值并回传（配合 script_run 的返回值看控制台）
-    log("完成");
+        // TODO: 你的业务步骤。每一步都要校验下一步特征，失败就 dump 现场。
+        dump("当前界面");
+
+        // 示例: 取一个数值并回传（配合 script_run 的返回值看控制台）
+        log("完成");
+    } finally {
+        try { device.cancelKeepingAwake(); } catch (e) {}
+    }
 }
 
 main();
